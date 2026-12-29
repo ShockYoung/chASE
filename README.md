@@ -119,6 +119,13 @@ SNVs are tested only when RNA depth is at least 5 and the mean read error probab
 
 ## Changelog
 
+### v1.1.1
+
+- **Bug fix:** the reference and alternate read counts in RNA are now taken directly from the BAM file. Before, they were recalculated as depth x allele frequency and rounded down, so a count could be one read too low.
+- The expected count and the binomial test now use the number of reference and alternate reads. Before, they used the total depth, which can also include reads with other bases.
+- **Poisson p-values, FDR and the final ASE calls can change slightly from v1.1.0.**
+- **New columns:** `nREF_tumorRNA` and `nALT_tumorRNA` in `<ID>.<type>.chASE.txt` (`.` for indels).
+
 ### v1.1.0
 
 - **Bug fix:** the binomial p-value (named `nbinom` in v1.0.0) now uses `1 - AF` as the expected DNA fraction when the reference allele is the major allele. In v1.0.0 it always used `AF`, which gave wrong values unless the DNA allele frequency was 0.5. Poisson p-values, FDR and the final ASE calls are not affected.

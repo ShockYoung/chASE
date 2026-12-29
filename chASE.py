@@ -11,7 +11,7 @@ from scipy.stats import hmean
 from scipy.stats import cauchy
 from statsmodels.stats.multitest import multipletests
 
-__version__ = '1.1.0'
+__version__ = '1.1.1'
 
 def read_values(FORMAT,SAMPLE) :
     FORMAT = FORMAT.split(':')
@@ -104,6 +104,8 @@ def read_VCF(vcf_file, sample, normal_id, tumor_id, classification, copynumber, 
                                  'AF_tumorDNA',
                                  'AF_tumorRNA',
                                  'DP_tumorRNA',
+                                 'nREF_tumorRNA',
+                                 'nALT_tumorRNA',
                                  'PE_tumorRNA',
                                  'Copy_Number',
                                  'Major_Copy_Number',
@@ -164,7 +166,7 @@ def read_VCF(vcf_file, sample, normal_id, tumor_id, classification, copynumber, 
 
         CN, major_CN, minor_CN = read_CN(CHROM, POS, copynumber)
 
-        AF_tumorRNA, DP_tumorRNA, PE_tumorRNA = read_RNA(CHROM, POS, REF, ALT, RNA)
+        AF_tumorRNA, DP_tumorRNA, PE_tumorRNA, nREF_tumorRNA, nALT_tumorRNA = read_RNA(CHROM, POS, REF, ALT, RNA)
 
         df.loc[key] = {'SAMPLE':sample,
                        'CHROM':CHROM,
@@ -184,6 +186,8 @@ def read_VCF(vcf_file, sample, normal_id, tumor_id, classification, copynumber, 
                        'AF_tumorDNA':float(AF_tumorDNA),
                        'AF_tumorRNA':float(AF_tumorRNA),
                        'DP_tumorRNA':DP_tumorRNA,
+                       'nREF_tumorRNA':nREF_tumorRNA,
+                       'nALT_tumorRNA':nALT_tumorRNA,
                        'PE_tumorRNA':PE_tumorRNA,
                        'Copy_Number':CN,
                        'Major_Copy_Number':major_CN,
@@ -225,6 +229,8 @@ def read_RNA(CHR, POS, REF, ALT, RNA) :
 		count['T'] = counts[3][0]
 
 		RNA_DP = count['A'] + count['C'] + count['G'] + count['T']
+		RNA_REF = count[REF]
+		RNA_ALT = count[ALT]
 
 		if count[REF] + count[ALT] == 0 :
 			RNA_AF = float(0)
@@ -234,6 +240,8 @@ def read_RNA(CHR, POS, REF, ALT, RNA) :
 			RNA_PE = calculate_PE(CHR, POS, RNA, 0)
 
 	else : ## INDEL ##
+		RNA_REF = '.'
+		RNA_ALT = '.'
 		indel_length = abs( len(ALT) - len(REF) )
 		DP_list = []
 		INDEL_list = []
@@ -259,7 +267,7 @@ def read_RNA(CHR, POS, REF, ALT, RNA) :
 			RNA_AF = float(max(INDEL_list)) / float(RNA_DP)
 			RNA_PE = calculate_PE(CHR, POS, RNA, indel_length)
 
-	return RNA_AF, RNA_DP, RNA_PE
+	return RNA_AF, RNA_DP, RNA_PE, RNA_REF, RNA_ALT
 
 def calculate_PE(CHR, POS, RNA, indel_length) :
 	PE_list = []
@@ -338,15 +346,16 @@ def call_ASE(df, sample, classification) :
             if round(row['AF_tumorDNA'],1) == 0 and round(row['AF_tumorRNA'],1) == 0 : continue
 
             ### determine major allele
-            nREF_tumorRNA = int( row['DP_tumorRNA'] * ( 1 - row['AF_tumorRNA'] ) ) 
-            nALT_tumorRNA = int( row['DP_tumorRNA'] * row['AF_tumorRNA'] )
+            nREF_tumorRNA = int( row['nREF_tumorRNA'] )
+            nALT_tumorRNA = int( row['nALT_tumorRNA'] )
+            nTotal_tumorRNA = nREF_tumorRNA + nALT_tumorRNA
             if nREF_tumorRNA < nALT_tumorRNA :
-                expected_MA = row['DP_tumorRNA'] * row['AF_tumorDNA']
+                expected_MA = nTotal_tumorRNA * row['AF_tumorDNA']
                 expected_MA_list.append(round(expected_MA))
                 observed_MA = nALT_tumorRNA
                 observed_MA_list.append(round(observed_MA))
             else :
-                expected_MA = row['DP_tumorRNA'] * ( 1 - row['AF_tumorDNA'] )
+                expected_MA = nTotal_tumorRNA * ( 1 - row['AF_tumorDNA'] )
                 expected_MA_list.append(round(expected_MA))
                 observed_MA = nREF_tumorRNA
                 observed_MA_list.append(round(observed_MA))
@@ -364,8 +373,8 @@ def call_ASE(df, sample, classification) :
                 expected_AF_MA = 1 - row['AF_tumorDNA']
             if expected_AF_MA == 0 :
                 expected_AF_MA = 0.0001
-            binom_left_tail = binom(row['DP_tumorRNA'], expected_AF_MA).cdf(observed_MA)
-            binom_right_tail = binom(row['DP_tumorRNA'], expected_AF_MA).sf(observed_MA-1)
+            binom_left_tail = binom(nTotal_tumorRNA, expected_AF_MA).cdf(observed_MA)
+            binom_right_tail = binom(nTotal_tumorRNA, expected_AF_MA).sf(observed_MA-1)
             pvalue_binom = min( binom_left_tail, binom_right_tail )
 
             ### add values that survived filtering
