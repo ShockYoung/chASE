@@ -5,11 +5,13 @@ import pysam
 import numpy as np
 import pandas as pd
 from scipy.stats import poisson
-from scipy.stats import nbinom
+from scipy.stats import binom
 from scipy.stats import combine_pvalues
 from scipy.stats import hmean
 from scipy.stats import cauchy
 from statsmodels.stats.multitest import multipletests
+
+__version__ = '1.1.0'
 
 def read_values(FORMAT,SAMPLE) :
     FORMAT = FORMAT.split(':')
@@ -278,7 +280,7 @@ def calculate_PE(CHR, POS, RNA, indel_length) :
 
 
 def call_ASE(df, sample, classification) :
-    ASE_report = pd.DataFrame(columns = ['SAMPLE',
+    ASE_columns = ['SAMPLE',
                                          'CHROM',
                                          'GENE',
                                          'AF_normalDNA',
@@ -299,12 +301,13 @@ def call_ASE(df, sample, classification) :
                                          'pASE_Poisson_Stouffer',
                                          'pASE_Poisson_hmean',
                                          'pASE_Poisson_ACAT',
-                                         'pASE_nbinom_Edgington',
-                                         'pASE_nbinom_PE_Edgington',
-                                         'pASE_nbinom_Stouffer',
-                                         'pASE_nbinom_hmean',
-                                         'pASE_nbinom_ACAT',
-                                         'CLASSIFICATION'])
+                                         'pASE_binom_Edgington',
+                                         'pASE_binom_PE_Edgington',
+                                         'pASE_binom_Stouffer',
+                                         'pASE_binom_hmean',
+                                         'pASE_binom_ACAT',
+                                         'CLASSIFICATION']
+    ASE_rows = []
     for gene in df.GENE.unique() :
         df_gene = df.loc[df['GENE'] == gene]
         chrom = df_gene.CHROM.unique()[0]
@@ -323,7 +326,7 @@ def call_ASE(df, sample, classification) :
         PE_tumorRNA_list = []
         PNE_tumorRNA_list = []
         pvalue_poisson_list = []
-        pvalue_nbinom_list = []
+        pvalue_binom_list = []
         weight_list = []
 
         for index, row in df_gene.iterrows():
@@ -353,14 +356,17 @@ def call_ASE(df, sample, classification) :
             poisson_right_tail = poisson(expected_MA).sf(observed_MA)
             pvalue_poisson = min( poisson_left_tail, poisson_right_tail )
 
-			### calculate negtive binomial p-value
-            if row['AF_tumorDNA'] == 0 :
-                non_zero_AF_tumorDNA = 0.0001
+            ### calculate binomial p-value
+            ### expected fraction of the major allele, based on DNA
+            if nREF_tumorRNA < nALT_tumorRNA :
+                expected_AF_MA = row['AF_tumorDNA']
             else :
-                non_zero_AF_tumorDNA = row['AF_tumorDNA']
-            nbinom_left_tail = nbinom(observed_MA, non_zero_AF_tumorDNA).cdf(row['DP_tumorRNA']-observed_MA)
-            nbinom_right_tail = nbinom(observed_MA, non_zero_AF_tumorDNA).sf(row['DP_tumorRNA']-observed_MA)
-            pvalue_nbinom = min( nbinom_left_tail, nbinom_right_tail )
+                expected_AF_MA = 1 - row['AF_tumorDNA']
+            if expected_AF_MA == 0 :
+                expected_AF_MA = 0.0001
+            binom_left_tail = binom(row['DP_tumorRNA'], expected_AF_MA).cdf(observed_MA)
+            binom_right_tail = binom(row['DP_tumorRNA'], expected_AF_MA).sf(observed_MA-1)
+            pvalue_binom = min( binom_left_tail, binom_right_tail )
 
             ### add values that survived filtering
             AF_normalDNA_list.append(round(row['AF_normalDNA'],2))
@@ -379,7 +385,7 @@ def call_ASE(df, sample, classification) :
             PE_tumorRNA_list.append(round(float(row['PE_tumorRNA']),3))
             PNE_tumorRNA_list.append(1 - float(row['PE_tumorRNA']))
             pvalue_poisson_list.append(pvalue_poisson)
-            pvalue_nbinom_list.append(pvalue_nbinom)
+            pvalue_binom_list.append(pvalue_binom)
             weight_list.append(row['DP_tumorRNA'] / sum(df_gene['DP_tumorRNA']))
 
         if len(weight_list) == 0 : continue
@@ -393,11 +399,11 @@ def call_ASE(df, sample, classification) :
         #    pASE_poisson_stouffer = 1
         #    pASE_poisson_hmean = 1
         #    pASE_poisson_ACAT = 1
-        #    pASE_nbinom_edgington = 1
-        #    pASE_nbinom_PE_edgington = 1
-        #    pASE_nbinom_stouffer = 1
-        #    pASE_nbinom_hmean = 1
-        #    pASE_nbinom_ACAT = 1
+        #    pASE_binom_edgington = 1
+        #    pASE_binom_PE_edgington = 1
+        #    pASE_binom_stouffer = 1
+        #    pASE_binom_hmean = 1
+        #    pASE_binom_ACAT = 1
         #else :
         ### combine all p-values in a gene
         pASE_poisson_edgington = edgington(pvalue_poisson_list, weight_list)
@@ -405,13 +411,13 @@ def call_ASE(df, sample, classification) :
         pASE_poisson_stouffer = combine_pvalues(pvalue_poisson_list, method = 'stouffer', weights = weight_list)[1]
         pASE_poisson_hmean = hmean(pvalue_poisson_list, weights = weight_list)
         pASE_poisson_ACAT = acat_test(pvalue_poisson_list, weights=weight_list)
-        pASE_nbinom_edgington = edgington(pvalue_nbinom_list, weight_list)
-        pASE_nbinom_PE_edgington = PE_edgington(pvalue_nbinom_list, weight_list, PNE_tumorRNA_list)
-        pASE_nbinom_stouffer = combine_pvalues(pvalue_nbinom_list, method = 'stouffer', weights = weight_list)[1]
-        pASE_nbinom_hmean = hmean(pvalue_nbinom_list, weights = weight_list)
-        pASE_nbinom_ACAT = acat_test(pvalue_nbinom_list, weights=weight_list)
+        pASE_binom_edgington = edgington(pvalue_binom_list, weight_list)
+        pASE_binom_PE_edgington = PE_edgington(pvalue_binom_list, weight_list, PNE_tumorRNA_list)
+        pASE_binom_stouffer = combine_pvalues(pvalue_binom_list, method = 'stouffer', weights = weight_list)[1]
+        pASE_binom_hmean = hmean(pvalue_binom_list, weights = weight_list)
+        pASE_binom_ACAT = acat_test(pvalue_binom_list, weights=weight_list)
 
-        ASE_report = ASE_report.append({'SAMPLE':sample,
+        ASE_rows.append({'SAMPLE':sample,
                                         'CHROM':chrom,
                                         'GENE':gene,
                                         'AF_normalDNA':'|'.join(map(str,AF_normalDNA_list)),
@@ -432,13 +438,13 @@ def call_ASE(df, sample, classification) :
                                         'pASE_Poisson_Stouffer':pASE_poisson_stouffer,
                                         'pASE_Poisson_hmean':pASE_poisson_hmean,
                                         'pASE_Poisson_ACAT':pASE_poisson_ACAT,
-                                        'pASE_nbinom_Edgington':pASE_nbinom_edgington,
-                                        'pASE_nbinom_PE_Edgington':pASE_nbinom_PE_edgington,
-                                        'pASE_nbinom_Stouffer':pASE_nbinom_stouffer,
-                                        'pASE_nbinom_hmean':pASE_nbinom_hmean,
-                                        'pASE_nbinom_ACAT':pASE_nbinom_ACAT,
-                                        'CLASSIFICATION':classification}, ignore_index = True)
-    return ASE_report
+                                        'pASE_binom_Edgington':pASE_binom_edgington,
+                                        'pASE_binom_PE_Edgington':pASE_binom_PE_edgington,
+                                        'pASE_binom_Stouffer':pASE_binom_stouffer,
+                                        'pASE_binom_hmean':pASE_binom_hmean,
+                                        'pASE_binom_ACAT':pASE_binom_ACAT,
+                                        'CLASSIFICATION':classification})
+    return pd.DataFrame(ASE_rows, columns = ASE_columns)
 
 def edgington(pvalues, weights) :
 	weighted_pvalues = []
@@ -520,7 +526,7 @@ if __name__ == '__main__' :
 
 	parser = argparse.ArgumentParser(prog="chASE", description="Chasing allele-specific expression throughout Normal DNA, Tumor DNA, and Tumor RNA")
 	parser.add_argument('-id','--SAMPLEID', default='', help = 'Sample Name')
-	parser.add_argument('-s','--SOMATIC', default='', help = 'Somatic VCF file')
+	parser.add_argument('-s','--SOMATIC', default='', help = 'Somatic VCF file (optional; somatic variants are skipped if not given)')
 	parser.add_argument('-g','--GERMLINE', default='', help = 'Germline VCF file')
 	parser.add_argument('-n','--NORMAL', default='normal', help = 'Normal column identifier in VCF')
 	parser.add_argument('-t','--TUMOR', default='tumor', help = 'Tumor column identifier in VCF')
@@ -528,6 +534,7 @@ if __name__ == '__main__' :
 	parser.add_argument('-rna','--RNA', default='', help = 'RNA BAM file')
 	parser.add_argument('-o','--OUTPATH', default='', help = 'Path for output files')
 	parser.add_argument('-tcga','--TCGA', action = 'store_true', help = 'Flag if the input files are TCGA data. (Tool will automatically detect normal and tumor sample by its name)')
+	parser.add_argument('--version', action = 'version', version = '%(prog)s ' + __version__)
 	args = parser.parse_args()
 
 	if args.COPYNUMBER == '' :
@@ -538,13 +545,15 @@ if __name__ == '__main__' :
 
 	RNA = pysam.AlignmentFile('%s'%args.RNA, "rb" )
 
-	somatic = read_VCF(args.SOMATIC, args.SAMPLEID, args.NORMAL, args.TUMOR, 'somatic', copynumber, RNA, args.TCGA)
-	somatic.to_csv('%s/%s.somatic.chASE.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
+	if args.SOMATIC != '' :
+		somatic = read_VCF(args.SOMATIC, args.SAMPLEID, args.NORMAL, args.TUMOR, 'somatic', copynumber, RNA, args.TCGA)
+		somatic.to_csv('%s/%s.somatic.chASE.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
 
 	germline = read_VCF(args.GERMLINE, args.SAMPLEID, args.NORMAL, args.TUMOR, 'germline', copynumber, RNA, args.TCGA)
 	germline = germline[germline.AF_normalDNA > 0.05]
 	germline = germline[germline.AF_normalDNA < 0.95]
-	germline = germline.drop(somatic.index, errors = 'ignore')
+	if args.SOMATIC != '' :
+		germline = germline.drop(somatic.index, errors = 'ignore')
 	germline.to_csv('%s/%s.germline.chASE.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
 
 	germlineASE_report = call_ASE(germline, args.SAMPLEID, 'germline')
@@ -554,9 +563,10 @@ if __name__ == '__main__' :
 	germlineASE_report = germlineASE_report[germlineASE_report.delta_AF_RNA > 0.1]
 	germlineASE_report.to_csv('%s/%s.germline.chASE.report.ASE_FDR.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
 
-	somaticASE_report = call_ASE(somatic, args.SAMPLEID, 'somatic')
-	somsomaticASE_report = calculate_FDR(somaticASE_report, 'pASE_Poisson_Edgington')
-	somaticASE_report.to_csv('%s/%s.somatic.chASE.report.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
-	somaticASE_report = somaticASE_report[somaticASE_report.FDR < 0.05]
-	somaticASE_report = somaticASE_report[somaticASE_report.delta_AF_RNA > 0.1]
-	somaticASE_report.to_csv('%s/%s.somatic.chASE.report.ASE_FDR.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
+	if args.SOMATIC != '' :
+		somaticASE_report = call_ASE(somatic, args.SAMPLEID, 'somatic')
+		somsomaticASE_report = calculate_FDR(somaticASE_report, 'pASE_Poisson_Edgington')
+		somaticASE_report.to_csv('%s/%s.somatic.chASE.report.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
+		somaticASE_report = somaticASE_report[somaticASE_report.FDR < 0.05]
+		somaticASE_report = somaticASE_report[somaticASE_report.delta_AF_RNA > 0.1]
+		somaticASE_report.to_csv('%s/%s.somatic.chASE.report.ASE_FDR.txt'%(args.OUTPATH,args.SAMPLEID), sep = '\t', index = False)
