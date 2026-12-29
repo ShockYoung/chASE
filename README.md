@@ -1,4 +1,9 @@
-# chASE
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/chASE_logo_dark.svg">
+    <img alt="chASE" src="assets/chASE_logo_light.svg" width="420">
+  </picture>
+</h1>
 
 **chASE: chasing allele-specific expression throughout multi-omics data**
 
